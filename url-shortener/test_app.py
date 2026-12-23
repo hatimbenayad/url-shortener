@@ -34,6 +34,15 @@ class URLStoreTests(unittest.TestCase):
     def test_missing_code_returns_none(self) -> None:
         self.assertIsNone(self.store.resolve("nope99"))
 
+    def test_custom_alias(self) -> None:
+        code = self.store.shorten("https://example.com/guide", alias="my-guide")
+        self.assertEqual(code, "my-guide")
+        self.assertEqual(self.store.resolve("my-guide"), "https://example.com/guide")
+        with self.assertRaises(ValueError):
+            self.store.shorten("https://example.com/other", alias="my-guide")
+        with self.assertRaises(ValueError):
+            self.store.shorten("https://example.com/other", alias="api")
+
 
 if __name__ == "__main__":
     unittest.main()
