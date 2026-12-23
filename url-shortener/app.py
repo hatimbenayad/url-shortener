@@ -135,7 +135,12 @@ INDEX_HTML = """<!doctype html>
         out.textContent = data.error || 'Failed to shorten URL';
         return;
       }
-      out.innerHTML = 'Short URL: <a href="' + data.short_url + '">' + data.short_url + '</a>';
+      out.innerHTML = 'Short URL: <a href="' + data.short_url + '">' + data.short_url + '</a> <button type="button" id="copy-btn" style="margin-left:0.5rem;padding:0.25rem 0.6rem;font-size:0.85rem;">Copy</button>';
+      document.getElementById('copy-btn').addEventListener('click', async (ev) => {
+        await navigator.clipboard.writeText(data.short_url);
+        ev.target.textContent = 'Copied!';
+        setTimeout(() => { ev.target.textContent = 'Copy'; }, 1500);
+      });
     });
   </script>
 </body>
