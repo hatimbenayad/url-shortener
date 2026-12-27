@@ -1,8 +1,12 @@
+import json
 import tempfile
+import threading
 import unittest
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from app import URLStore
+from app import URLStore, make_handler
 
 
 class URLStoreTests(unittest.TestCase):
@@ -34,14 +38,41 @@ class URLStoreTests(unittest.TestCase):
     def test_missing_code_returns_none(self) -> None:
         self.assertIsNone(self.store.resolve("nope99"))
 
-    def test_custom_alias(self) -> None:
-        code = self.store.shorten("https://example.com/guide", alias="my-guide")
-        self.assertEqual(code, "my-guide")
-        self.assertEqual(self.store.resolve("my-guide"), "https://example.com/guide")
-        with self.assertRaises(ValueError):
-            self.store.shorten("https://example.com/other", alias="my-guide")
-        with self.assertRaises(ValueError):
-            self.store.shorten("https://example.com/other", alias="api")
+
+class ShortenerHandlerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        store = URLStore(Path(self.tmp.name) / "test.db")
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(store))
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+        self.tmp.cleanup()
+
+    def test_shorten_rejects_non_object_json(self) -> None:
+        for body in ("[]", "null"):
+            with self.subTest(body=body):
+                connection = HTTPConnection("127.0.0.1", self.server.server_port)
+                try:
+                    connection.request(
+                        "POST",
+                        "/shorten",
+                        body=body,
+                        headers={"Content-Type": "application/json"},
+                    )
+                    response = connection.getresponse()
+                    payload = json.loads(response.read())
+                finally:
+                    connection.close()
+
+                self.assertEqual(response.status, 400)
+                self.assertEqual(
+                    payload["error"], "Request body must be a JSON object."
+                )
 
 
 if __name__ == "__main__":

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import html
 import json
-import re
 import secrets
 import sqlite3
 import string
@@ -16,8 +15,6 @@ from typing import Iterator
 from urllib.parse import urlparse
 
 ALPHABET = string.ascii_letters + string.digits
-ALIAS_RE = re.compile(r"^[A-Za-z0-9_-]{3,32}$")
-RESERVED_ALIASES = {"api", "shorten"}
 DEFAULT_DB = Path("urls.db")
 
 
@@ -57,26 +54,9 @@ class URLStore:
             raise ValueError("URL must start with http:// or https:// and include a host.")
         return cleaned
 
-    @staticmethod
-    def validate_alias(alias: str) -> str:
-        cleaned = alias.strip()
-        if not ALIAS_RE.match(cleaned) or cleaned.lower() in RESERVED_ALIASES:
-            raise ValueError("Alias must be 3-32 letters, digits, '-' or '_' and not reserved.")
-        return cleaned
-
-    def shorten(self, url: str, length: int = 6, alias: str | None = None) -> str:
+    def shorten(self, url: str, length: int = 6) -> str:
         target = self.validate_url(url)
         with self._connect() as conn:
-            if alias is not None and alias.strip():
-                code = self.validate_alias(alias)
-                try:
-                    conn.execute(
-                        "INSERT INTO urls (code, target) VALUES (?, ?)", (code, target)
-                    )
-                    return code
-                except sqlite3.IntegrityError as exc:
-                    raise ValueError(f"Alias '{code}' is already in use.") from exc
-
             existing = conn.execute(
                 "SELECT code FROM urls WHERE target = ? LIMIT 1", (target,)
             ).fetchone()
@@ -135,7 +115,6 @@ INDEX_HTML = """<!doctype html>
   <h1>URL Shortener</h1>
   <form id="form">
     <input id="url" type="url" placeholder="https://example.com/very/long/path" required />
-    <input id="alias" type="text" placeholder="custom-alias (optional)" style="max-width: 190px;" />
     <button type="submit">Shorten</button>
   </form>
   <div id="result"></div>
@@ -145,12 +124,10 @@ INDEX_HTML = """<!doctype html>
     document.getElementById('form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const url = document.getElementById('url').value;
-      const alias = document.getElementById('alias').value.trim();
-      const payload = alias ? { url, alias } : { url };
       const res = await fetch('/shorten', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ url })
       });
       const data = await res.json();
       const out = document.getElementById('result');
@@ -158,12 +135,7 @@ INDEX_HTML = """<!doctype html>
         out.textContent = data.error || 'Failed to shorten URL';
         return;
       }
-      out.innerHTML = 'Short URL: <a href="' + data.short_url + '">' + data.short_url + '</a> <button type="button" id="copy-btn" style="margin-left:0.5rem;padding:0.25rem 0.6rem;font-size:0.85rem;">Copy</button>';
-      document.getElementById('copy-btn').addEventListener('click', async (ev) => {
-        await navigator.clipboard.writeText(data.short_url);
-        ev.target.textContent = 'Copied!';
-        setTimeout(() => { ev.target.textContent = 'Copy'; }, 1500);
-      });
+      out.innerHTML = 'Short URL: <a href="' + data.short_url + '">' + data.short_url + '</a>';
     });
   </script>
 </body>
@@ -220,8 +192,9 @@ def make_handler(store: URLStore) -> type[BaseHTTPRequestHandler]:
             raw = self.rfile.read(length)
             try:
                 data = json.loads(raw.decode("utf-8"))
-                alias = data.get("alias")
-                code = store.shorten(str(data.get("url", "")), alias=str(alias) if alias is not None else None)
+                if not isinstance(data, dict):
+                    raise ValueError("Request body must be a JSON object.")
+                code = store.shorten(str(data.get("url", "")))
             except (json.JSONDecodeError, ValueError) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
